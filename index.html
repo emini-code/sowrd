@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 검강화게임 v33.38 -->
+<!-- 검강화게임 v33.41 -->
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
@@ -20,6 +20,10 @@
             --info: #2980b9;
             --warning: #f39c12;
             --danger: #c0392b;
+        }
+
+        html, body {
+            overscroll-behavior-y: contain;
         }
 
         body {
@@ -564,6 +568,7 @@
         #quiz-play {
             flex: 1;
             overflow-y: auto;
+            overscroll-behavior-y: contain;
             -webkit-overflow-scrolling: touch;
             padding-right: 6px;
             box-sizing: border-box;
@@ -1497,7 +1502,7 @@
     <button id="help-btn" onclick="openHelpModal()" title="게임 방법 안내">❓ 도움말</button>
     <button id="sound-btn" onclick="toggleSound()" title="효과음 켜기/끄기">🔊 효과음</button>
     <button id="fullscreen-btn" onclick="toggleFullscreen()" title="전체화면 전환">⛶ 전체화면</button>
-    <div id="version-badge">v33.38</div>
+    <div id="version-badge">v33.41</div>
 
     <!-- Title Screen -->
     <div id="title-screen">
@@ -1832,7 +1837,7 @@
         </div>
     </div>
 
-    <div id="save-indicator">☁️ 자동 저장됨</div>
+    <div id="save-indicator">💾 자동 저장됨</div>
 
     <header>
         <h1>검강화게임</h1>
@@ -2019,7 +2024,7 @@
 
     <script>
         /** --- 게임 버전 정보 --- */
-        const GAME_VERSION = 'v33.38';
+        const GAME_VERSION = 'v33.41';
 
         /** --- 자동 탐색된 퀴즈 파일 목록 --- */
         let QUIZ_FILES = [];
@@ -2312,6 +2317,7 @@
                     : `✅ '${labelText}' 퀴즈 로드 완료!`;
                 document.getElementById('active-quiz-badge').innerText = `📚 현재 단원: ${labelText}`;
                 startBtn.disabled = false;
+                if (typeof loadLocalGameState === 'function') loadLocalGameState();
                 if (typeof updateTierLockUI === 'function') updateTierLockUI();
                 addLog(`📚 [${labelText}] 문제 데이터를 불러왔습니다.`, "c-s");
             } else {
@@ -2545,15 +2551,79 @@
         let feverTime = 0;
         let feverCooldown = 0;
 
-        /** --- CLOUD SAVE INTEGRATION --- */
+        /** --- LOCAL AUTO-SAVE (1시간 후 자동 만료) --- */
+        const LOCAL_SAVE_TTL_MS = 60 * 60 * 1000; // 1시간 (3,600,000ms)
         let saveTimeout = null;
-        function triggerAutoSave() {
-            if (typeof window.saveGameState === 'function') {
-                if (saveTimeout) clearTimeout(saveTimeout);
+        let lastLoadedSaveKey = null;
+
+        function getLocalSaveKey() {
+            const unitKey = (Array.isArray(selectedQuizFiles) && selectedQuizFiles.length > 0)
+                ? selectedQuizFiles.slice().sort().join(',')
+                : 'default';
+            return 'sword_game_autosave_' + unitKey;
+        }
+
+        function triggerAutoSave(immediate = false) {
+            if (typeof window.saveGameState !== 'function') return;
+            if (saveTimeout) clearTimeout(saveTimeout);
+            if (immediate) {
+                window.saveGameState(false);
+            } else {
                 saveTimeout = setTimeout(() => {
-                    window.saveGameState();
-                }, 1500);
+                    window.saveGameState(true);
+                }, 400);
             }
+        }
+
+        window.saveGameState = function(showIndicator = true) {
+            try {
+                const payload = {
+                    savedAt: Date.now(),
+                    expiresAt: Date.now() + LOCAL_SAVE_TTL_MS,
+                    state: window.getGameState()
+                };
+                localStorage.setItem(getLocalSaveKey(), JSON.stringify(payload));
+                if (showIndicator && typeof window.showSaveIndicator === 'function') {
+                    window.showSaveIndicator();
+                }
+            } catch (e) {
+                // 시크릿 모드 또는 저장 공간 제한 시 조용히 무시
+            }
+        };
+
+        function loadLocalGameState() {
+            try {
+                const key = getLocalSaveKey();
+                if (lastLoadedSaveKey === key) return false;
+                lastLoadedSaveKey = key;
+
+                const raw = localStorage.getItem(key);
+                if (!raw) return false;
+
+                const parsed = JSON.parse(raw);
+                if (!parsed || !parsed.state || !parsed.expiresAt) {
+                    localStorage.removeItem(key);
+                    return false;
+                }
+                if (Date.now() > parsed.expiresAt) {
+                    localStorage.removeItem(key);
+                    addLog("⏱️ 이전 자동 저장 기록이 1시간이 지나 만료되어 새로 시작합니다.", "c-m");
+                    return false;
+                }
+
+                window.applyLoadedState(parsed.state);
+                const remainMin = Math.max(1, Math.ceil((parsed.expiresAt - Date.now()) / 60000));
+                addLog(`💾 이전 진행 기록을 자동으로 불러왔습니다! (약 ${remainMin}분 후 자동 만료)`, "c-s");
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function clearLocalGameState() {
+            try {
+                localStorage.removeItem(getLocalSaveKey());
+            } catch (e) {}
         }
 
         window.getGameState = function() {
@@ -2573,6 +2643,10 @@
                 recentQuestions,
                 unlockedTiers: Array.from(unlockedTiers),
                 solvedRequiredQs: Array.from(solvedRequiredQs),
+                activeBuffs,
+                quizStreak,
+                maintainStreak,
+                playerStats,
                 totalGoldEarned: playerStats.totalGoldEarned
             };
         };
@@ -2597,7 +2671,19 @@
             recentQuestions = state.recentQuestions ?? [];
             unlockedTiers = new Set(state.unlockedTiers ?? []);
             solvedRequiredQs = new Set(state.solvedRequiredQs ?? []);
+            if (state.activeBuffs) {
+                activeBuffs = {
+                    success: Number(state.activeBuffs.success) || 0,
+                    fail_reduce: Number(state.activeBuffs.fail_reduce) || 0
+                };
+            }
+            quizStreak = Number(state.quizStreak) || 0;
+            maintainStreak = Number(state.maintainStreak) || 0;
+            if (state.playerStats && typeof state.playerStats === 'object') {
+                playerStats = { ...playerStats, ...state.playerStats };
+            }
             playerStats.totalGoldEarned = state.totalGoldEarned ?? playerStats.totalGoldEarned ?? 0;
+            syncItemAvailability(true);
             updateGoldUI();
             updateItemUI();
             updateProbUI();
@@ -2605,13 +2691,12 @@
             updateMultiplierUI();
             updateSwordShopUI();
             updateTierLockUI();
-            addLog("☁️ 클라우드에서 게임 정보를 성공적으로 불러왔습니다!", "c-s");
         };
 
         window.showSaveIndicator = function() {
             const ind = document.getElementById('save-indicator');
             ind.style.opacity = '1';
-            setTimeout(() => ind.style.opacity = '0', 2000);
+            setTimeout(() => ind.style.opacity = '0', 1800);
         };
 
         /** --- QUIZ SYSTEM --- */
@@ -4187,8 +4272,13 @@
         let swingActive = false;
         let swingElapsed = 0;
         const SWING_DURATION = 420;
+        const SWING_COOLDOWN_MS = 110;
+        const MAX_SWING_ARCS = 3;
+        const MAX_SWING_PARTICLES = 40;
+        let lastSwingTime = 0;
         let swingDir = 1;
         let swingShakeTime = 0;
+        let cachedSwingNoiseBuffer = null;
         const swingSlashArcs = [];
         const swingParticles = [];
 
@@ -4200,13 +4290,15 @@
                 const now = ctxAudio.currentTime;
                 const pitch = theme.soundPitch || 500;
 
-                const bufferSize = Math.floor(ctxAudio.sampleRate * 0.16);
-                const noiseBuffer = ctxAudio.createBuffer(1, bufferSize, ctxAudio.sampleRate);
-                const data = noiseBuffer.getChannelData(0);
-                for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+                if (!cachedSwingNoiseBuffer || cachedSwingNoiseBuffer.sampleRate !== ctxAudio.sampleRate) {
+                    const bufferSize = Math.floor(ctxAudio.sampleRate * 0.16);
+                    cachedSwingNoiseBuffer = ctxAudio.createBuffer(1, bufferSize, ctxAudio.sampleRate);
+                    const data = cachedSwingNoiseBuffer.getChannelData(0);
+                    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+                }
 
                 const noise = ctxAudio.createBufferSource();
-                noise.buffer = noiseBuffer;
+                noise.buffer = cachedSwingNoiseBuffer;
                 const filter = ctxAudio.createBiquadFilter();
                 filter.type = 'bandpass';
                 filter.frequency.setValueAtTime(pitch * 2.2, now);
@@ -4283,13 +4375,20 @@
 
         function triggerCanvasSwing(clickX, clickY) {
             if (isAnimating || getLockedGate(currentLevel)) return;
+            const now = performance.now();
+            if (now - lastSwingTime < SWING_COOLDOWN_MS) return;
+            lastSwingTime = now;
+
             const theme = getSwingTheme(currentLevel);
             const dir = swingDir;
             swingDir *= -1;
             swingActive = true;
             swingElapsed = 0;
-            swingShakeTime = 180;
+            swingShakeTime = 160;
 
+            if (swingSlashArcs.length >= MAX_SWING_ARCS) {
+                swingSlashArcs.shift();
+            }
             swingSlashArcs.push({
                 x: canvas.width * 0.5,
                 y: canvas.height * 0.54,
@@ -4298,14 +4397,19 @@
                 endAngle: dir > 0 ? Math.PI * 0.28 : -Math.PI * 0.88,
                 dir,
                 life: 1.0,
-                decay: 0.052,
+                decay: 0.06,
                 type: theme.particleType,
                 colors: theme.trailColors
             });
 
             const px = clickX ?? canvas.width * 0.5;
             const py = clickY ?? canvas.height * 0.54;
-            for (let i = 0; i < 22; i++) {
+            const spawnCount = 12;
+            const overflow = (swingParticles.length + spawnCount) - MAX_SWING_PARTICLES;
+            if (overflow > 0) {
+                swingParticles.splice(0, overflow);
+            }
+            for (let i = 0; i < spawnCount; i++) {
                 const angle = Math.random() * Math.PI * 2;
                 const speed = 1.6 + Math.random() * 5.8;
                 swingParticles.push({
@@ -4317,7 +4421,7 @@
                     rotation: Math.random() * Math.PI * 2,
                     vRot: (Math.random() - 0.5) * 0.26,
                     life: 1.0,
-                    decay: 0.02 + Math.random() * 0.025,
+                    decay: 0.028 + Math.random() * 0.025,
                     color: theme.trailColors[Math.floor(Math.random() * theme.trailColors.length)],
                     type: theme.particleType
                 });
@@ -4386,8 +4490,6 @@
                         ctx.strokeStyle = col;
                         ctx.lineWidth = 7 * arc.life;
                         ctx.lineCap = 'round';
-                        ctx.shadowBlur = 10;
-                        ctx.shadowColor = col;
                         ctx.stroke();
                     });
                 } else if (arc.type === 'suit') {
@@ -4404,8 +4506,6 @@
                     ctx.arc(0, 0, arc.radius * 0.85, 0, Math.PI * 2);
                     ctx.strokeStyle = arc.colors[0];
                     ctx.lineWidth = 12 * arc.life;
-                    ctx.shadowBlur = 16;
-                    ctx.shadowColor = arc.colors[1];
                     ctx.stroke();
                 } else {
                     ctx.beginPath();
@@ -4413,8 +4513,6 @@
                     ctx.strokeStyle = arc.colors[0];
                     ctx.lineWidth = (arc.type === 'ai' ? 11 : 18) * arc.life;
                     ctx.lineCap = 'round';
-                    ctx.shadowBlur = 18;
-                    ctx.shadowColor = arc.colors[0];
                     ctx.stroke();
 
                     ctx.beginPath();
@@ -4453,8 +4551,6 @@
                 ctx.rotate(p.rotation);
                 ctx.globalAlpha = Math.max(0, p.life);
                 ctx.fillStyle = p.color;
-                ctx.shadowBlur = 6;
-                ctx.shadowColor = p.color;
 
                 if (p.type === 'ai') {
                     ctx.fillRect(-p.size * 0.7, -p.size * 0.7, p.size * 1.4, p.size * 1.4);
@@ -5183,9 +5279,10 @@
             updateInventoryUI();
             updateMultiplierUI();
             updateTierLockUI();
+            clearLocalGameState();
             updateSwordShopUI();
             updateDevPanelUI();
-            addLog("🛠️ [DEV] 게임 상태를 초기 상태로 되돌렸습니다.", "c-f");
+            addLog("🛠️ [DEV] 게임 상태와 자동 저장 기록을 초기 상태로 되돌렸습니다.", "c-f");
         }
 
         let devProbTab = 'base';
@@ -5342,10 +5439,15 @@
             }
         }
 
-        document.addEventListener('keydown', (e) => {
-            if (e.ctrlKey && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
+        // 새로고침 / 페이지 이탈 시 경고 창 (실수 리셋 방지)
+        window.addEventListener('beforeunload', (e) => {
+            const titleScreen = document.getElementById('title-screen');
+            const isPlaying = titleScreen && titleScreen.style.display === 'none';
+            const hasProgress = currentLevel > 0 || gold > 0 || playerStats.problemsSolved > 0 || playerStats.enhanceCount > 0;
+            if (isPlaying || hasProgress) {
+                triggerAutoSave(true);
                 e.preventDefault();
-                requestDevMode();
+                e.returnValue = '';
             }
         });
 
@@ -5433,7 +5535,7 @@
         }
 
         function getVersionBucket(recordVersion) {
-            const curVer = typeof GAME_VERSION !== 'undefined' ? String(GAME_VERSION) : 'v33.38';
+            const curVer = typeof GAME_VERSION !== 'undefined' ? String(GAME_VERSION) : 'v33.41';
             if (!recordVersion) return 'LEGACY';
             const recStr = String(recordVersion).trim();
             if (recStr === curVer) return 'CURRENT';
@@ -5484,7 +5586,7 @@
             const bar = document.getElementById('rank-version-filter-bar');
             if (!bar) return;
 
-            const curVer = typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.38';
+            const curVer = typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.41';
             const allCount = cachedRankingsList.length;
             const currentCount = cachedRankingsList.filter(r => getVersionBucket(r.version) === 'CURRENT').length;
             const legacyCount = cachedRankingsList.filter(r => getVersionBucket(r.version) === 'LEGACY').length;
@@ -5608,7 +5710,7 @@
 
         window.submitFirebaseRanking = async (grade, classNum, number, stats) => {
             const isTeacher = (grade === 1206 && classNum === 1206 && number === 1206);
-            const ver = stats.version || (typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.38');
+            const ver = stats.version || (typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.41');
             const docId = isTeacher ? `teacher-1206-${ver}` : `${grade}-${classNum}-${number}-${ver}`;
             const displayLabel = isTeacher ? '과학쌤' : `${grade}${classNum}${String(number).padStart(2, '0')}`;
             const docRef = doc(db, 'rankings', docId);
