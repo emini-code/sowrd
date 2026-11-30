@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 검강화게임 v33.47 -->
+<!-- 검강화게임 v33.48 -->
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
@@ -1504,7 +1504,7 @@
     <button id="help-btn" onclick="openHelpModal()" title="게임 방법 안내">❓ 도움말</button>
     <button id="sound-btn" onclick="toggleSound()" title="효과음 켜기/끄기">🔊 효과음</button>
     <button id="fullscreen-btn" onclick="toggleFullscreen()" title="전체화면 전환">⛶ 전체화면</button>
-    <div id="version-badge">v33.47</div>
+    <div id="version-badge">v33.48</div>
 
     <!-- Title Screen -->
     <div id="title-screen">
@@ -1534,7 +1534,7 @@
                     <li><strong>상점 &amp; 검 상점:</strong> 물약, 장비 파괴 보호권(35단계까지 파괴 방지, 3,000G), 파괴 완화권(15단계 이상, 파괴 시 -10단계, 1,000G)을 구매할 수 있으며, 최고 도달 레벨(10·20·30단계)에 따라 [검 상점]에서 해당 단계 검을 직접 구매할 수 있습니다.</li>
                     <li><strong>희생, 보관 &amp; 재물:</strong> 11단계 이상의 검을 희생하면 퀴즈와 공짜 돈벌기 배율이 영구 증가합니다. 인벤토리에 보관한 검은 꺼내 쓰거나 <strong>[검 재물로 바치기]</strong>로 소모해 강화 성공 확률 증가·실패 확률 감소 효과를 얻을 수 있습니다.</li>
                     <li><strong>피버 타임:</strong> 강화 시 '유지'가 5연속 나오면 3초간 골드 소모 없이 0.5초마다 광클 강화가 가능합니다!</li>
-                    <li><strong>갈래길 루트:</strong> 16강에서 강화 성공 시 <strong>기본루트</strong>, <strong>동율루트</strong>, <strong>애니루트</strong> 중 원하는 루트(17~39강, 초월구간 포함)를 선택할 수 있으며, 최종 40강에서 다시 합류합니다.</li>
+                    <li><strong>갈래길 루트:</strong> 16강에서 강화 성공 시 <strong>기본루트</strong>, <strong>동율루트</strong>, <strong>애니루트(5,000G로 영구 해금)</strong> 중 원하는 루트(17~39강, 초월구간 포함)를 선택할 수 있으며, 최종 40강에서 다시 합류합니다.</li>
                     <li><strong>검 디자인:</strong> 17강~34강(동율루트) 검 디자인 - 설악중 서동율</li>
                 </ul>
             </div>
@@ -1823,9 +1823,10 @@
                     <div id="route-dongryul-preview-name" class="route-card-sub" style="font-weight:bold; color:#2c3e50;">Lv.17 파이프</div>
                     <div class="route-card-sub">스페셜 커스텀 검 루트<br>(파이프 ~ 초월: 인피니티 제네시스)</div>
                 </button>
-                <button type="button" class="route-choice-card anime-card" onclick="selectRoute('anime')">
+                <button type="button" id="route-card-anime" class="route-choice-card anime-card" onclick="selectRoute('anime')">
                     <canvas id="route-preview-anime" width="90" height="90" style="width:90px; height:90px; border:2px solid #e74c3c; border-radius:8px; background:#fff; box-shadow:none;"></canvas>
                     <div class="route-card-title" style="color:#e74c3c;">🎬 애니루트</div>
+                    <div id="route-anime-lock-badge" style="font-size:0.85rem; font-weight:bold; padding:3px 10px; border-radius:12px; background:#fdedec; color:#c0392b; border:1.5px solid #e74c3c;">🔒 5,000G로 해금</div>
                     <div id="route-anime-preview-name" class="route-card-sub" style="font-weight:bold; color:#2c3e50;">Lv.17 쿠나이(나루토)</div>
                     <div class="route-card-sub">애니메이션 명작 무기 루트<br>(쿠나이 ~ 기가 드릴 브레이커)</div>
                 </button>
@@ -2032,7 +2033,7 @@
 
     <script>
         /** --- 게임 버전 정보 --- */
-        const GAME_VERSION = 'v33.47';
+        const GAME_VERSION = 'v33.48';
 
         /** --- 자동 탐색된 퀴즈 파일 목록 --- */
         let QUIZ_FILES = [];
@@ -2484,6 +2485,8 @@
         let isOfferingMode = false;
         let offeredInvIdx = null;
         let currentRoute = 'basic'; // 'basic' | 'dongryul' | 'anime' (Lv.17~39 분기)
+        let animeRouteUnlocked = false;
+        const ANIME_ROUTE_UNLOCK_COST = 5000;
         let unlockedLevels = new Set([0]);
         let unlockedRouteLevels = { basic: new Set(), dongryul: new Set(), anime: new Set() };
         function getInvLevel(slot) {
@@ -2638,6 +2641,7 @@
             return {
                 currentLevel,
                 currentRoute,
+                animeRouteUnlocked,
                 gold,
                 inventory,
                 unlockedLevels: Array.from(unlockedLevels),
@@ -2663,6 +2667,7 @@
         window.applyLoadedState = function(state) {
             currentLevel = state.currentLevel ?? 0;
             currentRoute = (state.currentRoute === 'dongryul' || state.currentRoute === 'anime') ? state.currentRoute : 'basic';
+            animeRouteUnlocked = Boolean(state.animeRouteUnlocked || currentRoute === 'anime');
             gold = state.gold ?? 0;
             inventory = state.inventory ?? [null, null, null];
             unlockedLevels = new Set(state.unlockedLevels ?? [0]);
@@ -3836,10 +3841,47 @@
                 ctxA.clearRect(0, 0, cAnime.width, cAnime.height);
                 drawSwordOnContext(ctxA, lvl, 45, 68, 0.44, false, 'anime');
             }
+            const animeBadge = document.getElementById('route-anime-lock-badge');
+            const animeCard = document.getElementById('route-card-anime');
+            if (animeBadge) {
+                if (animeRouteUnlocked) {
+                    animeBadge.innerText = '✅ 해금 완료 (무료 선택)';
+                    animeBadge.style.background = '#e8f8f5';
+                    animeBadge.style.color = '#1e8449';
+                    animeBadge.style.borderColor = '#27ae60';
+                } else if (gold >= ANIME_ROUTE_UNLOCK_COST) {
+                    animeBadge.innerText = `🔓 ${ANIME_ROUTE_UNLOCK_COST.toLocaleString()}G 지불 후 해금`;
+                    animeBadge.style.background = '#fef9e7';
+                    animeBadge.style.color = '#b7950b';
+                    animeBadge.style.borderColor = '#f1c40f';
+                } else {
+                    animeBadge.innerText = `🔒 ${ANIME_ROUTE_UNLOCK_COST.toLocaleString()}G 필요 (골드 부족)`;
+                    animeBadge.style.background = '#fdedec';
+                    animeBadge.style.color = '#c0392b';
+                    animeBadge.style.borderColor = '#e74c3c';
+                }
+            }
+            if (animeCard) {
+                animeCard.style.opacity = (!animeRouteUnlocked && gold < ANIME_ROUTE_UNLOCK_COST) ? '0.78' : '1';
+            }
             modal.style.display = 'flex';
         }
 
         function selectRoute(route) {
+            if (route === 'anime' && !animeRouteUnlocked) {
+                if (gold < ANIME_ROUTE_UNLOCK_COST) {
+                    const lack = Math.ceil(ANIME_ROUTE_UNLOCK_COST - gold);
+                    addLog(`🔒 애니루트 해금에는 ${ANIME_ROUTE_UNLOCK_COST.toLocaleString()}G가 필요합니다! (${lack.toLocaleString()}G 부족)`, 'c-d');
+                    document.getElementById('custom-alert-message').innerText = `애니루트 해금에는 ${ANIME_ROUTE_UNLOCK_COST.toLocaleString()}G가 필요합니다!
+(현재 보유 골드: ${Number(gold).toFixed(1)}G)`;
+                    document.getElementById('custom-alert-modal').style.display = 'flex';
+                    return;
+                }
+                gold = Math.round((gold - ANIME_ROUTE_UNLOCK_COST) * 10) / 10;
+                animeRouteUnlocked = true;
+                updateGoldUI();
+                addLog(`🔓 ${ANIME_ROUTE_UNLOCK_COST.toLocaleString()}G를 지불하여 [🎬 애니루트]를 영구 해금했습니다!`, 'c-s');
+            }
             currentRoute = (route === 'dongryul' || route === 'anime') ? route : 'basic';
             unlockSwordRecord(currentLevel, currentRoute);
             const modal = document.getElementById('route-select-modal');
@@ -5190,6 +5232,7 @@
             TIER_GATES.forEach(g => unlockedTiers.add(g.unlockLevel));
             getAllRequiredQuestions().forEach(q => solvedRequiredQs.add(q.q));
             if (totalCorrectAnswers < 10) totalCorrectAnswers = 10;
+            animeRouteUnlocked = true;
             updateMultiplierUI();
             updateTierLockUI();
             addLog("🛠️ [DEV] 모든 필수 문제·구간 잠금 및 공짜 돈벌기를 해금했습니다.", "c-info");
@@ -5273,6 +5316,7 @@
             offeredInvIdx = null;
             isOfferingMode = false;
             currentRoute = 'basic';
+            animeRouteUnlocked = false;
             unlockedLevels = new Set([0]);
             unlockedRouteLevels = { basic: new Set(), dongryul: new Set(), anime: new Set() };
             sacrificedLevel = 0;
@@ -5549,7 +5593,7 @@
         }
 
         function getVersionBucket(recordVersion) {
-            const curVer = typeof GAME_VERSION !== 'undefined' ? String(GAME_VERSION) : 'v33.47';
+            const curVer = typeof GAME_VERSION !== 'undefined' ? String(GAME_VERSION) : 'v33.48';
             if (!recordVersion) return 'LEGACY';
             const recStr = String(recordVersion).trim();
             if (recStr === curVer) return 'CURRENT';
@@ -5600,7 +5644,7 @@
             const bar = document.getElementById('rank-version-filter-bar');
             if (!bar) return;
 
-            const curVer = typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.47';
+            const curVer = typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.48';
             const allCount = cachedRankingsList.length;
             const currentCount = cachedRankingsList.filter(r => getVersionBucket(r.version) === 'CURRENT').length;
             const legacyCount = cachedRankingsList.filter(r => getVersionBucket(r.version) === 'LEGACY').length;
@@ -5724,7 +5768,7 @@
 
         window.submitFirebaseRanking = async (grade, classNum, number, stats) => {
             const isTeacher = (grade === 1206 && classNum === 1206 && number === 1206);
-            const ver = stats.version || (typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.47');
+            const ver = stats.version || (typeof GAME_VERSION !== 'undefined' ? GAME_VERSION : 'v33.48');
             const docId = isTeacher ? `teacher-1206-${ver}` : `${grade}-${classNum}-${number}-${ver}`;
             const displayLabel = isTeacher ? '과학쌤' : `${grade}${classNum}${String(number).padStart(2, '0')}`;
             const docRef = doc(db, 'rankings', docId);
